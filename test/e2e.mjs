@@ -10,24 +10,26 @@ const BASE = 'http://127.0.0.1:5000';
 const SHOTS = process.env.SHOTS_DIR || '/tmp/bm-shots';
 fs.mkdirSync(SHOTS, { recursive: true });
 const sent = [];
+const header = (raw, name) => (raw.match(new RegExp(`^${name}: (.*)$`, 'mi')) || [])[1];
 
 const browser = await chromium.launch();
 const errors = [];
 async function newPage(opts = { viewport: { width: 1280, height: 850 } }) {
   const ctx = await browser.newContext({ ...opts, acceptDownloads: true });
-  await ctx.addInitScript(() => sessionStorage.setItem('bm_gmail_token', JSON.stringify({ t: 'fake-token', exp: Date.now() + 3600e3 })));
-  await ctx.route('https://gmail.googleapis.com/**', async (route) => {
+  // Fake Apps Script mailer
+  await ctx.route('https://script.google.com/**', async (route) => {
     const body = JSON.parse(route.request().postData());
+    if (body.key !== 'test-key') return route.fulfill({ json: { ok: false, error: 'Wrong mailer key' } });
+    if (body.action === 'ping') return route.fulfill({ json: { ok: true, email: 'owner@gmail.test' } });
     const raw = Buffer.from(body.raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
     sent.push({ raw, threadId: body.threadId });
-    await route.fulfill({ json: { id: 'm' + sent.length, threadId: 'thread-1' } });
+    await route.fulfill({ json: { ok: true, id: 'm' + sent.length, threadId: 'thread-1', messageId: header(raw, 'Message-ID') } });
   });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('dialog', (d) => d.accept());
   return page;
 }
-const header = (raw, name) => (raw.match(new RegExp(`^${name}: (.*)$`, 'mi')) || [])[1];
 
 const page = await newPage();
 await page.goto(BASE);
@@ -39,6 +41,11 @@ await page.goto(BASE + '/#/settings');
 await page.waitForSelector('#setForm');
 await page.fill('input[name=company_name]', 'Acme Traders');
 await page.fill('input[name=company_email]', 'accounts@acme.test');
+await page.fill('input[name=mailer_url]', 'https://script.google.com/macros/s/TEST/exec');
+await page.fill('input[name=mailer_key]', 'test-key');
+await page.click('#testMail');
+await page.waitForSelector('#testOut:has-text("Working")');
+assert.equal(await page.inputValue('input[name=mailer_email]'), 'owner@gmail.test');
 await page.click('#setForm button.primary');
 await page.waitForTimeout(800);
 
@@ -93,6 +100,7 @@ assert.equal(sent.length, 3);
 const [bm, p1, p2] = sent.map((s) => s.raw);
 assert.equal(header(bm, 'Subject'), 'Bill INV-00001 from Acme Traders');
 assert.equal(header(bm, 'To'), 'ali@vendor.test');
+assert.equal(header(bm, 'From'), '"Acme Traders" <owner@gmail.test>');
 assert.equal(header(bm, 'Cc'), 'accounts@acme.test');
 assert.match(bm, /filename="INV-00001\.pdf"/);
 assert.equal(header(p1, 'Subject'), 'Re: Bill INV-00001 from Acme Traders');

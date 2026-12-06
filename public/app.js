@@ -1,5 +1,5 @@
 /* Business Module - Firebase edition. Single page app, no build step. Desktop + mobile (PWA). */
-import { signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged, signOut } from './vendor/firebase.js';
+import { GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged, signOut } from './vendor/firebase.js';
 import * as db from './js/db.js';
 import { money, today, addDays } from './js/logic.js';
 import { billPdf, receiptPdf, ledgerPdf } from './js/pdf.js';
@@ -38,18 +38,6 @@ function saveBlob(blob, filename) {
 }
 const savePdf = (doc, filename) => saveBlob(doc.output('blob'), filename);
 const safeName = (s) => String(s).replace(/[^\w.-]+/g, '_');
-
-/** Get Gmail permission inside the click, before any other await (avoids popup blockers). */
-async function gmailFirst(wanted) {
-  if (!wanted) return true;
-  try {
-    await mail.ensureGmailToken();
-    return true;
-  } catch (e) {
-    toast('Gmail permission needed to send email: ' + e.message, true);
-    return false;
-  }
-}
 
 function modal(html, onMount) {
   const bg = document.createElement('div');
@@ -108,15 +96,16 @@ function renderLogin() {
   $('#app').innerHTML = `
     <div class="login card">
       <h1>Business Module</h1>
-      <p class="muted">Sign in with the Google (Gmail) account that will send bills to vendors.</p>
+      <p class="muted">Sign in with your Google account.</p>
       <button class="btn primary" id="gBtn" style="width:100%;justify-content:center">Sign in with Google</button>
       ${emulator ? `<hr><p class="muted">Test mode (emulator): email login</p>
         <form id="emuForm" class="grid"><input name="email" placeholder="email" value="owner@test.com"><input name="password" type="password" value="secret123"><button class="btn">Test login</button></form>` : ''}
     </div>`;
   $('#gBtn').onclick = async () => {
     try {
-      const r = await signInWithPopup(db.auth, mail.googleProvider());
-      mail.rememberToken(r);
+      const p = new GoogleAuthProvider();
+      p.setCustomParameters({ prompt: 'select_account' });
+      await signInWithPopup(db.auth, p);
     } catch (e) {
       toast(e.message, true);
     }
@@ -264,7 +253,6 @@ pages['bills/new'] = async (v, q) => {
     const send = f.send_email.checked;
     const btn = $('#saveBill');
     btn.disabled = true;
-    if (!(await gmailFirst(send))) return (btn.disabled = false);
     btn.textContent = 'Saving…';
     try {
       const bill = await db.createBill({
@@ -384,7 +372,6 @@ pages.bill = async (v, q, billId) => {
   $('#pdf').onclick = () => savePdf(billPdf(b, settings), `${b.bill_no}.pdf`);
   $('#email').onclick = async (e) => {
     e.target.disabled = true;
-    if (!(await gmailFirst(true))) return (e.target.disabled = false);
     const r = await mail.sendBillEmail(b.id).catch((err) => ({ ok: false, error: err.message }));
     r.ok ? toast('Email sent') : toast('Email failed: ' + r.error, true);
     render();
@@ -406,7 +393,6 @@ pages.bill = async (v, q, billId) => {
   }));
   $$('[data-pemail]').forEach((btn) => (btn.onclick = async () => {
     btn.disabled = true;
-    if (!(await gmailFirst(true))) return (btn.disabled = false);
     const r = await mail.sendPaymentEmail(btn.dataset.pemail, b.id).catch((e) => ({ ok: false, error: e.message }));
     r.ok ? toast('Email sent') : toast('Email failed: ' + r.error, true);
     render();
@@ -445,7 +431,6 @@ function paymentModal(b) {
         const send = f.send_email.checked;
         const btn = $('button.primary', f);
         btn.disabled = true;
-        if (!(await gmailFirst(send))) return (btn.disabled = false);
         try {
           const p = await db.createPayment({ ...formData(f), bill_id: b.id });
           const email = send ? await mail.sendPaymentEmail(p.id, b.id) : null;
@@ -620,8 +605,13 @@ pages.settings = async (v) => {
         ${inp('default_tax_percent', 'Default tax %', 'number', 'step="0.01"')}${inp('default_due_days', 'Default due days', 'number', 'min="0"')}
       </div><div style="margin-top:12px"><label>Bill footer text</label><input name="bill_footer" value="${esc(s.bill_footer)}"></div></div>
       <div class="card"><h2>Email</h2>
-        <p class="muted">Emails are sent from the Google account you are signed in with (<b>${esc(db.auth.currentUser?.email)}</b>) and also appear in its Sent folder. Google asks for permission again about once an hour when you send.</p>
-        <div class="grid">
+        <p class="muted">Emails go from your Gmail through your free email sender (Google Apps Script, see the <code>mailer</code> folder / README). Sending is automatic, no popups.</p>
+        <div class="form-grid">
+          ${inp('mailer_url', 'Email sender URL (…/exec)', 'url')}${inp('mailer_key', 'Email sender key', 'password', 'autocomplete="new-password"')}
+          ${inp('mailer_email', 'Sending Gmail address (filled by Test)', 'email')}
+        </div>
+        <div class="row" style="margin-top:10px"><button type="button" class="btn" id="testMail">Test email sender</button><span class="muted" id="testOut"></span></div>
+        <div class="grid" style="margin-top:12px">
           ${chk('auto_email_bill', 'Tick "email bill to vendor" by default on new bills')}
           ${chk('auto_email_payment', 'Tick "email vendor and me" by default when receiving a payment')}
           ${chk('cc_self', 'CC the company email on bill emails')}
@@ -675,6 +665,16 @@ pages.settings = async (v) => {
       render();
     } catch (err) {
       toast(err.message, true);
+    }
+  };
+  $('#testMail').onclick = async () => {
+    $('#testOut').textContent = 'Testing…';
+    try {
+      const r = await mail.testMailer({ mailer_url: f.mailer_url.value.trim(), mailer_key: f.mailer_key.value.trim() });
+      f.mailer_email.value = r.email || '';
+      $('#testOut').textContent = `Working. Emails will go from ${r.email}. Press Save settings.`;
+    } catch (err) {
+      $('#testOut').textContent = err.message;
     }
   };
   $('#memForm').onsubmit = async (e) => {

@@ -1,66 +1,33 @@
-// Email through the signed-in user's own Gmail (Gmail API, gmail.send scope).
-// Works on Firebase's free plan: the browser talks to Gmail directly, no server needed.
-// Payment emails are sent as a reply in the SAME thread as the bill email.
-import { GoogleAuthProvider, reauthenticateWithPopup, signInWithPopup } from '../vendor/firebase.js';
-import { auth } from './db.js';
+// Email goes through a small free Google Apps Script "mailer" that runs as the owner's
+// Gmail account (see /mailer). No server, no hourly permission popup.
+// Payment emails are sent as a reply in the SAME Gmail thread as the bill email.
 import * as db from './db.js';
 import { buildMime, base64url, utf8b64, encodeHeader, fillTemplate, newMessageId, money, r2 } from './logic.js';
 import { billPdf, receiptPdf, pdfBase64 } from './pdf.js';
 
-export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
-const KEY = 'bm_gmail_token';
-
-export function googleProvider() {
-  const p = new GoogleAuthProvider();
-  p.addScope(GMAIL_SCOPE);
-  p.setCustomParameters({ prompt: 'select_account' });
-  return p;
-}
-
-export function rememberToken(result) {
-  const cred = GoogleAuthProvider.credentialFromResult(result);
-  if (cred?.accessToken) sessionStorage.setItem(KEY, JSON.stringify({ t: cred.accessToken, exp: Date.now() + 50 * 60 * 1000 }));
-}
-
-function cachedToken() {
+async function callMailer(s, payload) {
+  if (!s.mailer_url || !s.mailer_key) throw new Error('Email is not set up yet (Settings > Email)');
+  let res;
   try {
-    const v = JSON.parse(sessionStorage.getItem(KEY) || 'null');
-    return v && v.exp > Date.now() ? v.t : null;
-  } catch {
-    return null;
+    // text/plain avoids a CORS preflight; Apps Script answers with JSON.
+    res = await fetch(s.mailer_url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ key: s.mailer_key, ...payload }) });
+  } catch (e) {
+    throw new Error('Could not reach the email sender: ' + e.message);
   }
+  const data = await res.json().catch(() => ({ ok: false, error: `Email sender error ${res.status}` }));
+  if (!data.ok) throw new Error(data.error || 'Email failed');
+  return data;
 }
 
-export const hasGmailToken = () => Boolean(cachedToken());
+export const testMailer = (s) => callMailer(s, { action: 'ping' });
 
-/** Must be called directly from a click (opens a Google popup when the 1-hour token has expired). */
-export async function ensureGmailToken() {
-  if (cachedToken()) return cachedToken();
-  const p = googleProvider();
-  const result = auth.currentUser ? await reauthenticateWithPopup(auth.currentUser, p) : await signInWithPopup(auth, p);
-  rememberToken(result);
-  if (!cachedToken()) throw new Error('Gmail permission was not given');
-  return cachedToken();
-}
-
-async function gmailSend(raw, threadId) {
-  const token = cachedToken();
-  if (!token) throw new Error('Gmail sign-in expired. Press "Send email" to sign in again.');
-  const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ raw: base64url(utf8b64(raw)), ...(threadId ? { threadId } : {}) }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401) sessionStorage.removeItem(KEY);
-    throw new Error(data.error?.message || `Gmail error ${res.status}`);
-  }
-  return data; // { id, threadId }
+async function gmailSend(s, raw, threadId) {
+  return callMailer(s, { action: 'send', raw: base64url(utf8b64(raw)), threadId: threadId || undefined }); // { id, threadId, messageId }
 }
 
 function fromHeader(s) {
-  const email = auth.currentUser?.email || '';
+  const email = s.mailer_email;
+  if (!email) return '';
   const name = (s.company_name || '').replace(/["\r\n]/g, '');
   return name ? `${/^[\x20-\x7e]*$/.test(name) ? `"${name}"` : encodeHeader(name)} <${email}>` : email;
 }
@@ -76,7 +43,7 @@ export async function sendBillEmail(billId) {
   if (!bill.vendor_email) return fail('Vendor has no email address');
   const vars = { company_name: s.company_name, vendor_name: bill.vendor_name, bill_no: bill.bill_no, bill_date: bill.bill_date, due_date: bill.due_date || '', total: money(bill.total), currency: s.currency };
   const subject = bill.email_subject || fillTemplate(s.bill_email_subject, vars);
-  const from = auth.currentUser?.email;
+  const from = s.mailer_email || '';
   const messageId = newMessageId(from, `bill-${bill.bill_no}`);
   const cc = s.cc_self && s.company_email && s.company_email.toLowerCase() !== String(from).toLowerCase() ? s.company_email : '';
   // A re-send goes into the same thread as the first one.
@@ -87,13 +54,13 @@ export async function sendBillEmail(billId) {
   });
   let sent;
   try {
-    sent = await gmailSend(raw, bill.gmail_thread_id);
+    sent = await gmailSend(s, raw, bill.gmail_thread_id);
   } catch (e) {
     return fail(e.message);
   }
   await db.updateBill(billId, {
     email_status: 'sent', email_error: '', emailed_at: Date.now(), email_subject: subject,
-    message_id: bill.message_id || messageId, gmail_thread_id: bill.gmail_thread_id || sent.threadId,
+    message_id: bill.message_id || sent.messageId || messageId, gmail_thread_id: bill.gmail_thread_id || sent.threadId,
   });
   await db.logEmail({ kind: 'bill', ref: bill.bill_no, to: bill.vendor_email, cc, subject, message_id: messageId, status: 'sent' });
   return { ok: true };
@@ -117,7 +84,7 @@ export async function sendPaymentEmail(paymentId, billId) {
   const base = bill.email_subject || fillTemplate(s.bill_email_subject, vars);
   const subject = /^re:/i.test(base) ? base : `Re: ${base}`;
   const refs = [bill.message_id, ...bill.payments.filter((p) => p.id !== paymentId && p.message_id).map((p) => p.message_id)].filter(Boolean);
-  const from = auth.currentUser?.email;
+  const from = s.mailer_email || '';
   const messageId = newMessageId(from, `rcpt-${payment.receipt_no}`);
   // Payment confirmation goes to the vendor AND to us.
   const cc = s.company_email && s.company_email.toLowerCase() !== String(from).toLowerCase() ? s.company_email : '';
@@ -126,12 +93,13 @@ export async function sendPaymentEmail(paymentId, billId) {
     inReplyTo: refs[refs.length - 1], references: refs,
     attachments: [{ filename: `${payment.receipt_no}.pdf`, base64: pdfBase64(receiptPdf(payment, bill, s)), contentType: 'application/pdf' }],
   });
+  let sent;
   try {
-    await gmailSend(raw, bill.gmail_thread_id);
+    sent = await gmailSend(s, raw, bill.gmail_thread_id);
   } catch (e) {
     return fail(e.message);
   }
-  await db.updatePayment(paymentId, { email_status: 'sent', email_error: '', emailed_at: Date.now(), message_id: messageId });
+  await db.updatePayment(paymentId, { email_status: 'sent', email_error: '', emailed_at: Date.now(), message_id: sent.messageId || messageId });
   await db.logEmail({ kind: 'payment', ref: payment.receipt_no, to: bill.vendor_email, cc, subject, message_id: messageId, in_reply_to: refs[refs.length - 1] || '', status: 'sent' });
   return { ok: true };
 }
