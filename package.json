@@ -1,22 +1,11 @@
 {
   "name": "business-module",
-  "version": "0.2.0",
-  "description": "Vendor billing, receivables, payments and ledger system on Firebase (free Spark plan). Web + mobile PWA.",
+  "version": "0.3.0",
+  "description": "Vendor billing, receivables, payments and ledger on Google Sheets + Apps Script (free). Web + mobile.",
   "private": true,
-  "type": "module",
   "scripts": {
-    "build:vendor": "node scripts/build-vendor.mjs",
-    "serve": "firebase emulators:start --project demo-business",
-    "test": "node --test test/unit.test.mjs",
-    "test:e2e": "firebase emulators:exec --project demo-business --only auth,firestore,hosting \"node test/e2e.mjs\"",
-    "deploy": "firebase deploy --only hosting,firestore"
-  },
-  "devDependencies": {
-    "esbuild": "^0.28.2",
-    "exceljs": "^4.4.0",
-    "firebase": "^13.4.0",
-    "firebase-tools": "^15.38.1",
-    "jspdf": "^4.2.1",
-    "jspdf-autotable": "^5.0.9"
+    "build": "node scripts/build-apps-script.mjs",
+    "test": "node --test test/server.test.cjs",
+    "test:ui": "node test/ui.e2e.cjs"
   }
 }

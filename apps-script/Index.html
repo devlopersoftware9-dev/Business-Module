@@ -1,17 +1,163 @@
-/* Business Module - Firebase edition. Single page app, no build step. Desktop + mobile (PWA). */
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from './vendor/firebase.js';
-import * as db from './js/db.js';
-import { money, today, addDays } from './js/logic.js';
-import { billPdf, receiptPdf, ledgerPdf } from './js/pdf.js';
-import { ledgerXlsx } from './js/excel.js';
-import * as mail from './js/mail.js';
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root {
+  --primary: #1f4e79;
+  --primary-2: #2d6aa3;
+  --bg: #f4f6f9;
+  --card: #fff;
+  --text: #1c2430;
+  --muted: #6b7684;
+  --border: #e1e6ec;
+  --ok: #1e8e3e;
+  --warn: #c77700;
+  --bad: #c62828;
+  --radius: 10px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--primary-2); text-decoration: none; }
+h1 { font-size: 1.35rem; margin: 0 0 1rem; }
+h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
+.hidden { display: none !important; }
+
+/* layout */
+.shell { display: flex; min-height: 100vh; }
+.sidebar { width: 220px; background: var(--primary); color: #fff; flex-shrink: 0; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; }
+.sidebar .brand { padding: 18px 16px; font-weight: 700; font-size: 1.05rem; border-bottom: 1px solid rgba(255,255,255,.15); }
+.sidebar nav a { display: flex; gap: 10px; align-items: center; padding: 11px 16px; color: #dfe9f3; }
+.sidebar nav a.active, .sidebar nav a:hover { background: rgba(255,255,255,.12); color: #fff; }
+.sidebar .foot { margin-top: auto; padding: 12px 16px; font-size: .85rem; color: #b9cbe0; }
+.main { flex: 1; padding: 22px; max-width: 1200px; width: 100%; padding-bottom: 90px; }
+.topbar { display: none; }
+.bottomnav { display: none; }
+
+@media (max-width: 800px) {
+  .sidebar { position: fixed; left: -240px; z-index: 30; transition: left .2s; width: 230px; }
+  .sidebar.open { left: 0; box-shadow: 0 0 30px rgba(0,0,0,.3); }
+  .topbar { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 20; background: var(--primary); color: #fff; padding: 12px 14px; padding-top: calc(12px + env(safe-area-inset-top)); font-weight: 600; }
+  .topbar button { background: none; border: 0; color: #fff; font-size: 1.4rem; padding: 0 4px; }
+  .main { padding: 14px; padding-bottom: 90px; }
+  .bottomnav { display: flex; position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1px solid var(--border); z-index: 20; padding-bottom: env(safe-area-inset-bottom); }
+  .bottomnav a { flex: 1; text-align: center; padding: 8px 2px; font-size: .72rem; color: var(--muted); }
+  .bottomnav a .ic { display: block; font-size: 1.25rem; }
+  .bottomnav a.active { color: var(--primary); font-weight: 600; }
+  .shell { display: block; }
+}
+
+/* components */
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; }
+.grid { display: grid; gap: 12px; }
+.stats { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin-bottom: 16px; }
+.stat { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
+.stat .label { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .03em; }
+.stat .value { font-size: 1.35rem; font-weight: 700; margin-top: 4px; }
+.stat.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+.stat.primary .label { color: #cfe0f1; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.row.between { justify-content: space-between; }
+.spacer { flex: 1; }
+.muted { color: var(--muted); }
+.right { text-align: right; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: #fff; color: var(--text); padding: 8px 14px; border-radius: 8px; cursor: pointer; font: inherit; font-size: .92rem; }
+.btn:hover { border-color: var(--primary-2); }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn.primary:hover { background: var(--primary-2); }
+.btn.danger { color: var(--bad); }
+.btn.small { padding: 4px 10px; font-size: .82rem; }
+.btn:disabled { opacity: .6; cursor: default; }
+
+label { display: block; font-size: .82rem; color: var(--muted); margin-bottom: 4px; }
+input, select, textarea { width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; font: inherit; background: #fff; color: var(--text); }
+input:focus, select:focus, textarea:focus { outline: 2px solid #bcd4ee; border-color: var(--primary-2); }
+textarea { min-height: 80px; resize: vertical; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.field { margin-bottom: 4px; }
+.check { display: flex; gap: 8px; align-items: center; color: var(--text); font-size: .9rem; }
+.check input { width: auto; }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 9px 8px; border-bottom: 1px solid var(--border); text-align: left; font-size: .9rem; vertical-align: middle; }
+th { font-size: .75rem; text-transform: uppercase; color: var(--muted); letter-spacing: .03em; background: #fafbfc; }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: #f6f9fc; }
+tfoot td { font-weight: 700; }
+.table-wrap { overflow-x: auto; }
+
+.badge { display: inline-block; padding: 2px 8px; border-radius: 20px; font-size: .75rem; font-weight: 600; text-transform: capitalize; }
+.badge.paid, .badge.sent { background: #e3f4e8; color: var(--ok); }
+.badge.partial, .badge.pending { background: #fff3e0; color: var(--warn); }
+.badge.unpaid, .badge.failed { background: #fdecea; color: var(--bad); }
+
+/* item lines in bill form */
+.items .item { display: grid; grid-template-columns: 1fr 90px 110px 110px 36px; gap: 8px; align-items: center; margin-bottom: 8px; }
+.items .item .amt { text-align: right; font-weight: 600; }
+.items .head { font-size: .75rem; color: var(--muted); text-transform: uppercase; }
+@media (max-width: 640px) {
+  .items .item { grid-template-columns: 1fr 1fr; background: #fafbfc; padding: 10px; border-radius: 8px; border: 1px solid var(--border); }
+  .items .item .name { grid-column: 1 / -1; }
+  .items .head { display: none !important; }
+  .items .item .amt { text-align: left; }
+}
+.totals { margin-left: auto; max-width: 320px; }
+.totals div { display: flex; justify-content: space-between; padding: 4px 0; }
+.totals .grand { font-size: 1.15rem; font-weight: 700; border-top: 2px solid var(--text); margin-top: 4px; padding-top: 8px; }
+
+/* mobile list cards instead of wide tables */
+@media (max-width: 640px) {
+  table.responsive thead { display: none; }
+  table.responsive tr { display: block; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; background: #fff; }
+  table.responsive td { display: flex; justify-content: space-between; border: 0; padding: 6px 10px; }
+  table.responsive td::before { content: attr(data-l); color: var(--muted); font-size: .8rem; margin-right: 10px; }
+  table.responsive tfoot tr { background: #f2f6fa; }
+  table.responsive td:empty { display: none; }
+}
+
+.toast { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); background: #222; color: #fff; padding: 10px 18px; border-radius: 8px; z-index: 100; max-width: 90vw; }
+.toast.err { background: var(--bad); }
+
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 14px; }
+.modal { background: #fff; border-radius: var(--radius); padding: 18px; width: 100%; max-width: 520px; max-height: 90vh; overflow: auto; }
+
+.login { max-width: 380px; margin: 10vh auto; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.tabs a { padding: 6px 12px; border-radius: 20px; background: #fff; border: 1px solid var(--border); color: var(--text); font-size: .88rem; }
+.tabs a.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+.empty { text-align: center; padding: 30px; color: var(--muted); }
+.logo-preview { max-height: 60px; margin-top: 6px; }
+
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast" class="toast hidden"></div>
+<script>
+/* Business Module - Google Sheets edition (runs inside Google Apps Script). */
+(() => {
+'use strict';
+const api = (action, payload = {}) =>
+  new Promise((resolve, reject) =>
+    google.script.run
+      .withSuccessHandler((txt) => { const r = JSON.parse(txt); r.ok ? resolve(r.data) : reject(new Error(r.error)); })
+      .withFailureHandler((e) => reject(new Error(e && e.message ? e.message : String(e))))
+      .api(action, JSON.stringify(payload))
+  );
+const money = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const addDays = (ds, n) => { const d = new Date(ds + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + (Number(n) || 0)); return d.toISOString().slice(0, 10); };
+const yes = (v) => v === true || v === 'yes';
+let userEmail = '';
 
 // ---------- helpers ----------
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 let settings = { currency: 'Rs.' };
-let emulator = false;
 const cur = (n) => `${esc(settings.currency || '')} ${money(n)}`;
 const badge = (s) => `<span class="badge ${esc(s)}">${esc(s)}</span>`;
 const formData = (form) => Object.fromEntries(new FormData(form).entries());
@@ -36,7 +182,25 @@ function saveBlob(blob, filename) {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
-const savePdf = (doc, filename) => saveBlob(doc.output('blob'), filename);
+function saveB64(f) {
+  const bin = atob(f.base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const type = f.filename.endsWith('.pdf') ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  saveBlob(new Blob([bytes], { type }), f.filename);
+}
+async function download(btn, action, payload) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Preparing…';
+  try {
+    saveB64(await api(action, payload));
+  } catch (e) {
+    toast(e.message, true);
+  }
+  btn.disabled = false;
+  btn.textContent = old;
+}
 const safeName = (s) => String(s).replace(/[^\w.-]+/g, '_');
 
 function modal(html, onMount) {
@@ -78,7 +242,7 @@ function shell() {
       <aside class="sidebar" id="sidebar">
         <div class="brand">${name}</div>
         <nav>${NAV.map(([k, ic, l]) => `<a href="#/${k}" class="${isActive(k) ? 'active' : ''}"><span>${ic}</span>${l}</a>`).join('')}</nav>
-        <div class="foot"><div>${esc(db.auth.currentUser?.email || '')}</div><a href="#" id="logout" style="color:#dfe9f3">Log out</a></div>
+        <div class="foot"><div>${esc(userEmail)}</div></div>
       </aside>
       <div style="flex:1;min-width:0">
         <div class="topbar"><button id="menuBtn" aria-label="Menu">☰</button><span>${name}</span></div>
@@ -91,61 +255,11 @@ function shell() {
     </div>`;
 }
 
-// ---------- auth screens ----------
-function renderLogin(mode = 'login') {
-  const signup = mode === 'signup';
-  $('#app').innerHTML = `
-    <div class="login card">
-      <h1>${signup ? 'Create account' : 'Business Module'}</h1>
-      <p class="muted">${signup ? 'The first account created becomes the owner of this system.' : 'Log in with your email and password.'}</p>
-      <form id="authForm" class="grid">
-        <div><label>Email</label><input name="email" type="email" autocomplete="username" required></div>
-        <div><label>Password</label><input name="password" type="password" minlength="6" autocomplete="${signup ? 'new-password' : 'current-password'}" required></div>
-        <button class="btn primary" style="justify-content:center">${signup ? 'Create account' : 'Log in'}</button>
-      </form>
-      <div class="row between" style="margin-top:12px">
-        <a href="#" id="switchMode">${signup ? 'I already have an account' : 'Create account'}</a>
-        ${signup ? '' : '<a href="#" id="forgot">Forgot password?</a>'}
-      </div>
-    </div>`;
-  $('#switchMode').onclick = (e) => {
-    e.preventDefault();
-    renderLogin(signup ? 'login' : 'signup');
-  };
-  $('#forgot') && ($('#forgot').onclick = async (e) => {
-    e.preventDefault();
-    const email = $('#authForm').email.value.trim();
-    if (!email) return toast('Type your email first', true);
-    try {
-      await sendPasswordResetEmail(db.auth, email);
-      toast('Password reset email sent');
-    } catch (err) {
-      toast(err.message, true);
-    }
-  });
-  $('#authForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const { email, password } = formData(e.target);
-    try {
-      if (signup) await createUserWithEmailAndPassword(db.auth, email.trim(), password);
-      else await signInWithEmailAndPassword(db.auth, email.trim(), password);
-    } catch (err) {
-      const msg = String(err.code || err.message);
-      toast(/invalid-credential|wrong-password|user-not-found/.test(msg) ? 'Wrong email or password' : /email-already-in-use/.test(msg) ? 'This email already has an account. Log in instead.' : err.message, true);
-    }
-  };
-}
-
-function renderMessage(title, html) {
-  $('#app').innerHTML = `<div class="login card"><h1>${title}</h1>${html}</div>`;
-  $('#logout2') && ($('#logout2').onclick = () => signOut(db.auth));
-}
-
 // ---------- pages ----------
 const pages = {};
 
 pages.dashboard = async (v) => {
-  const d = await db.dashboard();
+  const d = await api('dashboard');
   const miniList = (items) =>
     items.length ? `<table><tbody>${items.map(([href, a, b]) => `<tr class="click" data-href="${href}"><td>${esc(a)}</td><td class="num">${b}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">Nothing yet</div>';
   v.innerHTML = `
@@ -179,7 +293,7 @@ pages.dashboard = async (v) => {
 
 // ----- new bill -----
 pages['bills/new'] = async (v, q) => {
-  const [vendors, next] = await Promise.all([db.listVendors(), db.nextNumbersPreview()]);
+  const [vendors, next] = await Promise.all([api('listVendors'), api('nextBillNo')]);
   const s = next.settings;
   const active = vendors.filter((x) => x.active !== false);
   v.innerHTML = `
@@ -214,7 +328,7 @@ pages['bills/new'] = async (v, q) => {
         </div>
       </div>
       <div class="card row">
-        <label class="check"><input type="checkbox" name="send_email" ${s.auto_email_bill ? 'checked' : ''}> Email PDF bill to vendor</label>
+        <label class="check"><input type="checkbox" name="send_email" ${yes(s.auto_email_bill) ? 'checked' : ''}> Email PDF bill to vendor</label>
         <span class="spacer"></span>
         <button class="btn primary" id="saveBill">Save bill</button>
       </div>
@@ -269,14 +383,14 @@ pages['bills/new'] = async (v, q) => {
     btn.disabled = true;
     btn.textContent = 'Saving…';
     try {
-      const bill = await db.createBill({
+      const r = await api('createBill', {
         bill_date: f.bill_date.value, due_date: f.due_date.value, vendor_id: f.vendor_id.value, notes: f.notes.value,
         discount: f.discount.value, tax_percent: f.tax_percent.value,
+        send_email: send,
         items: $$('.item:not(.head)', items).map((r) => ({ item_name: $('.i-name', r).value, qty: $('.i-qty', r).value, rate: $('.i-rate', r).value })),
       });
-      const email = send ? await mail.sendBillEmail(bill.id) : null;
-      emailResultToast(email, `Bill ${bill.bill_no}`);
-      location.hash = `#/bills/${bill.id}`;
+      emailResultToast(r.email, `Bill ${r.bill.bill_no}`);
+      location.hash = `#/bills/${r.bill.id}`;
     } catch (err) {
       toast(err.message, true);
       btn.disabled = false;
@@ -307,13 +421,13 @@ function billTable(bills) {
 }
 
 async function vendorFilter(selected) {
-  const vendors = await db.listVendors();
+  const vendors = await api('listVendors');
   return `<select id="fVendor" style="max-width:240px"><option value="">All vendors</option>${vendors.map((x) => `<option value="${x.id}" ${selected === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
 }
 
 pages.bills = async (v, q) => {
   const status = q.status || '';
-  const [bills, vf] = await Promise.all([db.listBills({ status, vendor_id: q.vendor, q: q.q }), vendorFilter(q.vendor)]);
+  const [bills, vf] = await Promise.all([api('listBills', { status, vendor_id: q.vendor, q: q.q }), vendorFilter(q.vendor)]);
   const tab = (s, l) => `<a href="#/bills?status=${s}${q.vendor ? '&vendor=' + q.vendor : ''}" class="${status === s ? 'active' : ''}">${l}</a>`;
   v.innerHTML = `
     <div class="row between"><h1>Bills</h1><a class="btn primary" href="#/bills/new">＋ New bill</a></div>
@@ -331,7 +445,7 @@ pages.bills = async (v, q) => {
 };
 
 pages.receivable = async (v, q) => {
-  const [bills, vf] = await Promise.all([db.listBills({ status: 'receivable', vendor_id: q.vendor }), vendorFilter(q.vendor)]);
+  const [bills, vf] = await Promise.all([api('listBills', { status: 'receivable', vendor_id: q.vendor }), vendorFilter(q.vendor)]);
   v.innerHTML = `
     <h1>Receivable</h1>
     <p class="muted">Bills that are not fully paid yet. Open a bill to receive a payment.</p>
@@ -341,7 +455,7 @@ pages.receivable = async (v, q) => {
 
 // ----- bill detail -----
 pages.bill = async (v, q, billId) => {
-  const b = await db.getBill(billId);
+  const b = await api('getBill', { id: billId });
   v.innerHTML = `
     <div class="row between">
       <h1>Bill ${esc(b.bill_no)} ${badge(b.status)}</h1>
@@ -383,10 +497,10 @@ pages.bill = async (v, q, billId) => {
     </table></div>` : '<div class="muted">No payment received yet.</div>'}</div>`;
 
   $('#receive') && ($('#receive').onclick = () => paymentModal(b));
-  $('#pdf').onclick = () => savePdf(billPdf(b, settings), `${b.bill_no}.pdf`);
+  $('#pdf').onclick = (e) => download(e.target, 'billPdf', { id: b.id });
   $('#email').onclick = async (e) => {
     e.target.disabled = true;
-    const r = await mail.sendBillEmail(b.id).catch((err) => ({ ok: false, error: err.message }));
+    const r = await api('sendBillEmail', { id: b.id }).catch((err) => ({ ok: false, error: err.message }));
     r.ok ? toast('Email sent') : toast('Email failed: ' + r.error, true);
     render();
   };
@@ -394,27 +508,24 @@ pages.bill = async (v, q, billId) => {
     ($('#del').onclick = async () => {
       if (!confirm(`Delete bill ${b.bill_no}?`)) return;
       try {
-        await db.deleteBill(b.id);
+        await api('deleteBill', { id: b.id });
         toast('Bill deleted');
         location.hash = '#/bills';
       } catch (err) {
         toast(err.message, true);
       }
     });
-  $$('[data-ppdf]').forEach((btn) => (btn.onclick = () => {
-    const p = b.payments.find((x) => x.id === btn.dataset.ppdf);
-    savePdf(receiptPdf(p, b, settings), `${p.receipt_no}.pdf`);
-  }));
+  $$('[data-ppdf]').forEach((btn) => (btn.onclick = () => download(btn, 'receiptPdf', { id: btn.dataset.ppdf })));
   $$('[data-pemail]').forEach((btn) => (btn.onclick = async () => {
     btn.disabled = true;
-    const r = await mail.sendPaymentEmail(btn.dataset.pemail, b.id).catch((e) => ({ ok: false, error: e.message }));
+    const r = await api('sendPaymentEmail', { id: btn.dataset.pemail }).catch((e) => ({ ok: false, error: e.message }));
     r.ok ? toast('Email sent') : toast('Email failed: ' + r.error, true);
     render();
   }));
   $$('[data-pdel]').forEach((btn) => (btn.onclick = async () => {
     if (!confirm('Delete this payment? The bill balance will go back up.')) return;
     try {
-      await db.deletePayment(btn.dataset.pdel);
+      await api('deletePayment', { id: btn.dataset.pdel });
       toast('Payment deleted');
       render();
     } catch (err) {
@@ -435,7 +546,7 @@ function paymentModal(b) {
         <div><label>Reference / Cheque no</label><input name="reference"></div>
       </div>
       <div><label>Notes</label><input name="notes"></div>
-      <label class="check"><input type="checkbox" name="send_email" ${settings.auto_email_payment ? 'checked' : ''}> Email vendor and me (reply in the same bill email thread)</label>
+      <label class="check"><input type="checkbox" name="send_email" ${yes(settings.auto_email_payment) ? 'checked' : ''}> Email vendor and me (reply in the same bill email thread)</label>
       <div class="row"><span class="spacer"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save payment</button></div>
     </form>`,
     (root, close) => {
@@ -446,10 +557,9 @@ function paymentModal(b) {
         const btn = $('button.primary', f);
         btn.disabled = true;
         try {
-          const p = await db.createPayment({ ...formData(f), bill_id: b.id });
-          const email = send ? await mail.sendPaymentEmail(p.id, b.id) : null;
+          const r = await api('createPayment', { ...formData(f), bill_id: b.id, send_email: send });
           close();
-          emailResultToast(email, `Payment ${p.receipt_no}`);
+          emailResultToast(r.email, `Payment ${r.payment.receipt_no}`);
           render();
         } catch (err) {
           toast(err.message, true);
@@ -462,7 +572,7 @@ function paymentModal(b) {
 
 // ----- payments list -----
 pages.payments = async (v, q) => {
-  const [rows, vf] = await Promise.all([db.listPayments({ vendor_id: q.vendor, from: q.from, to: q.to }), vendorFilter(q.vendor)]);
+  const [rows, vf] = await Promise.all([api('listPayments', { vendor_id: q.vendor, from: q.from, to: q.to }), vendorFilter(q.vendor)]);
   const total = rows.reduce((a, r) => a + r.amount, 0);
   v.innerHTML = `
     <h1>Payments received</h1>
@@ -507,7 +617,7 @@ function vendorModal(vendor, onSaved) {
       $('#vForm', root).onsubmit = async (e) => {
         e.preventDefault();
         try {
-          const saved = await db.saveVendor({ ...formData(e.target), active: e.target.active.checked }, vendor?.id);
+          const saved = await api('saveVendor', { ...formData(e.target), active: e.target.active.checked, id: vendor ? vendor.id : '' });
           close();
           toast('Vendor saved');
           onSaved ? onSaved(saved) : render();
@@ -518,7 +628,7 @@ function vendorModal(vendor, onSaved) {
       $('#vDel', root) && ($('#vDel', root).onclick = async () => {
         if (!confirm(`Delete vendor ${vendor.name}?`)) return;
         try {
-          await db.deleteVendor(vendor.id);
+          await api('deleteVendor', { id: vendor.id });
           close();
           toast('Vendor deleted');
           render();
@@ -531,14 +641,14 @@ function vendorModal(vendor, onSaved) {
 }
 
 pages.vendors = async (v) => {
-  const rows = await db.listVendors();
+  const rows = await api('listVendors');
   v.innerHTML = `
     <div class="row between"><h1>Vendors</h1><button class="btn primary" id="addV">＋ Add vendor</button></div>
     <div class="card">${rows.length ? `<div class="table-wrap"><table class="responsive">
       <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th class="num">Receivable</th><th>Status</th><th></th></tr></thead>
       <tbody>${rows.map((x) => `<tr>
         <td data-l="Name"><b>${esc(x.name)}</b></td><td data-l="Email">${esc(x.email)}</td><td data-l="Phone">${esc(x.phone)}</td>
-        <td data-l="Receivable" class="num">${money(db.vendorBalance(x))}</td><td data-l="Status">${x.active !== false ? 'Active' : 'Inactive'}</td>
+        <td data-l="Receivable" class="num">${money(x.balance)}</td><td data-l="Status">${x.active !== false ? 'Active' : 'Inactive'}</td>
         <td><div class="row"><a class="btn small" href="#/ledger?vendor=${x.id}">Ledger</a><a class="btn small" href="#/bills/new?vendor=${x.id}">Bill</a><button class="btn small" data-edit="${x.id}">Edit</button></div></td></tr>`).join('')}</tbody>
     </table></div>` : '<div class="empty">No vendors yet.</div>'}</div>`;
   $('#addV').onclick = () => vendorModal(null);
@@ -547,7 +657,7 @@ pages.vendors = async (v) => {
 
 // ----- ledger -----
 pages.ledger = async (v, q) => {
-  const vendors = await db.listVendors();
+  const vendors = await api('listVendors');
   const vid = q.vendor || '';
   v.innerHTML = `
     <h1>Vendor Ledger</h1>
@@ -563,7 +673,8 @@ pages.ledger = async (v, q) => {
   };
   ['#lVendor', '#lFrom', '#lTo'].forEach((s) => ($(s).onchange = apply));
   if (!vid) return;
-  const l = await db.vendorLedger(vid, { from: q.from, to: q.to });
+  const range = { vendor_id: vid, from: q.from || '', to: q.to || '' };
+  const l = await api('ledger', range);
   $('#ledgerOut').innerHTML = `
     <div class="card">
       <div class="row between">
@@ -584,23 +695,15 @@ pages.ledger = async (v, q) => {
         <tfoot><tr><td data-l="">Total</td><td></td><td></td><td data-l="Debit" class="num">${money(l.totals.debit)}</td><td data-l="Credit" class="num">${money(l.totals.credit)}</td><td data-l="Balance" class="num">${money(l.closing_balance)}</td></tr></tfoot>
       </table></div>` : '<div class="empty">No entries in this period.</div>'}
     </div>`;
-  $('#lpdf').onclick = () => savePdf(ledgerPdf(l, settings), `Ledger_${safeName(l.vendor.name)}.pdf`);
-  $('#xlsx').onclick = async (e) => {
-    e.target.disabled = true;
-    try {
-      saveBlob(await ledgerXlsx(l, settings), `Ledger_${safeName(l.vendor.name)}.xlsx`);
-    } catch (err) {
-      toast(err.message, true);
-    }
-    e.target.disabled = false;
-  };
+  $('#lpdf').onclick = (e) => download(e.target, 'ledgerPdf', range);
+  $('#xlsx').onclick = (e) => download(e.target, 'ledgerXlsx', range);
 };
 
 // ----- settings -----
 pages.settings = async (v) => {
-  const [s, counters, members, log] = await Promise.all([db.getSettings(), db.getCounters(), db.getMembers(), db.listEmailLog()]);
+  const [s, log] = await Promise.all([api('getSettings'), api('emailLog')]);
   const inp = (k, label, type = 'text', extra = '') => `<div><label>${label}</label><input name="${k}" type="${type}" value="${esc(s[k])}" ${extra}></div>`;
-  const chk = (k, label) => `<label class="check"><input type="checkbox" data-bool="${k}" ${s[k] ? 'checked' : ''}> ${label}</label>`;
+  const chk = (k, label) => `<label class="check"><input type="checkbox" data-bool="${k}" ${yes(s[k]) ? 'checked' : ''}> ${label}</label>`;
   v.innerHTML = `
     <h1>Settings</h1>
     <form id="setForm">
@@ -608,31 +711,27 @@ pages.settings = async (v) => {
         ${inp('company_name', 'Company name')}${inp('company_email', 'Company email (copies of emails come here)', 'email')}${inp('company_phone', 'Phone')}${inp('currency', 'Currency symbol')}
       </div>
       <div style="margin-top:12px"><label>Address</label><textarea name="company_address">${esc(s.company_address)}</textarea></div>
-      <div style="margin-top:12px"><label>Logo (PNG/JPG, shown on PDFs, max 300 KB)</label><input type="file" id="logoFile" accept="image/png,image/jpeg">
+      <div style="margin-top:12px"><label>Logo (PNG/JPG, shown on PDFs, max 35 KB)</label><input type="file" id="logoFile" accept="image/png,image/jpeg">
         <input type="hidden" name="company_logo" value="${esc(s.company_logo)}">
         <div class="row"><img class="logo-preview ${s.company_logo ? '' : 'hidden'}" id="logoPrev" src="${esc(s.company_logo)}">${s.company_logo ? '<button type="button" class="btn small" id="logoDel">Remove logo</button>' : ''}</div></div>
       </div>
       <div class="card"><h2>Bill &amp; receipt numbering</h2><div class="form-grid">
-        ${inp('bill_prefix', 'Bill prefix')}<div><label>Next bill number</label><input name="c_bill" type="number" min="1" value="${counters.bill}"></div>
-        ${inp('receipt_prefix', 'Receipt prefix')}<div><label>Next receipt number</label><input name="c_receipt" type="number" min="1" value="${counters.receipt}"></div>
+        ${inp('bill_prefix', 'Bill prefix')}${inp('next_bill_number', 'Next bill number', 'number', 'min="1"')}
+        ${inp('receipt_prefix', 'Receipt prefix')}${inp('next_receipt_number', 'Next receipt number', 'number', 'min="1"')}
         ${inp('number_padding', 'Number digits (5 → 00001)', 'number', 'min="0" max="10"')}
         ${inp('default_tax_percent', 'Default tax %', 'number', 'step="0.01"')}${inp('default_due_days', 'Default due days', 'number', 'min="0"')}
       </div><div style="margin-top:12px"><label>Bill footer text</label><input name="bill_footer" value="${esc(s.bill_footer)}"></div></div>
       <div class="card"><h2>Email</h2>
-        <p class="muted">Emails go from your Gmail through your free email sender (Google Apps Script, see the <code>mailer</code> folder / README). Sending is automatic, no popups.</p>
-        <div class="form-grid">
-          ${inp('mailer_url', 'Email sender URL (…/exec)', 'url')}${inp('mailer_key', 'Email sender key', 'password', 'autocomplete="new-password"')}
-          ${inp('mailer_email', 'Sending Gmail address (filled by Test)', 'email')}
-        </div>
-        <div class="row" style="margin-top:10px"><button type="button" class="btn" id="testMail">Test email sender</button><span class="muted" id="testOut"></span></div>
-        <div class="grid" style="margin-top:12px">
+        <p class="muted">Emails go automatically from your Gmail (<b>${esc(userEmail)}</b>) and show in its Sent folder. Payment emails are replies in the same thread as the bill email.</p>
+        <div class="grid">
           ${chk('auto_email_bill', 'Tick "email bill to vendor" by default on new bills')}
           ${chk('auto_email_payment', 'Tick "email vendor and me" by default when receiving a payment')}
           ${chk('cc_self', 'CC the company email on bill emails')}
         </div>
+        <div class="row" style="margin-top:10px"><button type="button" class="btn" id="testMail">Send test email to me</button></div>
       </div>
       <div class="card"><h2>Email templates</h2>
-        <p class="muted">Placeholders: {company_name} {vendor_name} {bill_no} {bill_date} {due_date} {total} {currency}. Payment email also: {receipt_no} {payment_date} {amount} {paid} {balance} {method}. Payment emails reuse the bill subject with "Re:" so they stay in the same thread.</p>
+        <p class="muted">Placeholders: {company_name} {vendor_name} {bill_no} {bill_date} {due_date} {total} {currency}. Payment email also: {receipt_no} {payment_date} {amount} {paid} {balance} {method}.</p>
         <div class="grid">
           ${inp('bill_email_subject', 'Bill email subject')}
           <div><label>Bill email body</label><textarea name="bill_email_body" rows="6">${esc(s.bill_email_body)}</textarea></div>
@@ -641,19 +740,15 @@ pages.settings = async (v) => {
       </div>
       <div class="card row"><span class="spacer"></span><button class="btn primary">Save settings</button></div>
     </form>
-    <div class="card"><h2>Users who can use this system</h2>
-      <p class="muted">Google email addresses, one per line. They create an account with this email on the login page.</p>
-      <form id="memForm" class="grid"><textarea name="emails" rows="4">${esc(members.join('\n'))}</textarea><div><button class="btn">Save users</button></div></form>
-    </div>
     <div class="card"><h2>Email log</h2>${log.length ? `<div class="table-wrap"><table class="responsive"><thead><tr><th>Time</th><th>Type</th><th>Ref</th><th>To</th><th>Status</th></tr></thead><tbody>${log
-      .map((l) => `<tr><td data-l="Time">${esc(new Date(l.created).toLocaleString())}</td><td data-l="Type">${esc(l.kind)}</td><td data-l="Ref">${esc(l.ref)}</td><td data-l="To">${esc(l.to)}</td><td data-l="Status">${badge(l.status)}${l.error ? ' ' + esc(l.error) : ''}</td></tr>`)
+      .map((l) => `<tr><td data-l="Time">${esc(new Date(l.time).toLocaleString())}</td><td data-l="Type">${esc(l.kind)}</td><td data-l="Ref">${esc(l.ref)}</td><td data-l="To">${esc(l.to)}</td><td data-l="Status">${badge(l.status)}${l.error ? ' ' + esc(l.error) : ''}</td></tr>`)
       .join('')}</tbody></table></div>` : '<div class="muted">No emails yet.</div>'}</div>`;
 
   const f = $('#setForm');
   $('#logoFile').onchange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    if (file.size > 300 * 1024) return toast('Logo must be under 300 KB', true);
+    if (file.size > 35 * 1024) return toast('Logo must be under 35 KB (one Google Sheet cell holds 50,000 characters)', true);
     const rd = new FileReader();
     rd.onload = () => {
       f.company_logo.value = rd.result;
@@ -669,55 +764,32 @@ pages.settings = async (v) => {
   f.onsubmit = async (e) => {
     e.preventDefault();
     const body = formData(f);
-    $$('[data-bool]', f).forEach((c) => (body[c.dataset.bool] = c.checked));
-    for (const k of ['number_padding', 'default_tax_percent', 'default_due_days']) body[k] = Number(body[k]) || 0;
+    $$('[data-bool]', f).forEach((c) => (body[c.dataset.bool] = c.checked ? 'yes' : 'no'));
     try {
-      await db.saveSettings(body);
-      await db.setCounters({ bill: body.c_bill, receipt: body.c_receipt });
-      settings = await db.getSettings();
+      settings = await api('saveSettings', body);
       toast('Settings saved');
       render();
     } catch (err) {
       toast(err.message, true);
     }
   };
-  $('#testMail').onclick = async () => {
-    $('#testOut').textContent = 'Testing…';
+  $('#testMail').onclick = async (e) => {
+    e.target.disabled = true;
     try {
-      const r = await mail.testMailer({ mailer_url: f.mailer_url.value.trim(), mailer_key: f.mailer_key.value.trim() });
-      f.mailer_email.value = r.email || '';
-      $('#testOut').textContent = `Working. Emails will go from ${r.email}. Press Save settings.`;
+      await api('testEmail', {});
+      toast('Test email sent to ' + userEmail);
     } catch (err) {
-      $('#testOut').textContent = err.message;
+      toast(err.message, true);
     }
-  };
-  $('#memForm').onsubmit = async (e) => {
-    e.preventDefault();
-    try {
-      await db.setMembers(e.target.emails.value.split(/[\s,]+/));
-      toast('Users saved');
-    } catch (err) {
-      toast('Could not save users (you cannot remove yourself): ' + err.message, true);
-    }
+    e.target.disabled = false;
   };
 };
 
 // ---------- router ----------
 async function render() {
-  const user = db.auth.currentUser;
-  if (!user) return renderLogin();
-  try {
-    settings = await db.getSettings();
-  } catch (e) {
-    return renderMessage('Error', `<p>${esc(e.message)}</p>`);
-  }
   $('#app').innerHTML = shell();
   $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
-  $('#logout').onclick = async (e) => {
-    e.preventDefault();
-    sessionStorage.clear();
-    await signOut(db.auth);
-  };
+  $$('#sidebar nav a').forEach((a) => a.addEventListener('click', () => $('#sidebar').classList.remove('open')));
   const view = $('#view');
   view.onclick = (e) => {
     const tr = e.target.closest('[data-href]');
@@ -738,31 +810,21 @@ async function render() {
 }
 
 async function start() {
+  $('#app').innerHTML = '<div class="empty">Loading…</div>';
   try {
-    ({ emulator } = await db.initFirebase());
+    const boot = await api('bootstrap');
+    settings = boot.settings;
+    userEmail = boot.user;
   } catch (e) {
-    if (e.message === 'FIREBASE_NOT_CONFIGURED')
-      return renderMessage('Setup needed', '<p>Firebase is not configured yet. Deploy this app to Firebase Hosting, or fill <code>js/firebase-config.js</code>. See README.</p>');
-    return renderMessage('Error', `<p>${esc(e.message)}</p>`);
+    $('#app').innerHTML = `<div class="login card"><h1>Error</h1><p>${esc(e.message)}</p></div>`;
+    return;
   }
-  let started = false;
-  onAuthStateChanged(db.auth, async (user) => {
-    if (!user) return renderLogin();
-    try {
-      const access = await db.ensureAccess(user.email);
-      if (access === 'denied')
-        return renderMessage('No access', `<p>${esc(user.email)} is not allowed to use this system. Ask the owner to add this email in Settings → Users, then log in again.</p><button class="btn" id="logout2">Log out</button>`);
-      if (access === 'claimed') toast('Welcome! You are the owner of this system. Fill in Settings first.');
-    } catch (e) {
-      return renderMessage('Error', `<p>${esc(e.message)}</p><button class="btn" id="logout2">Log out</button>`);
-    }
-    if (!started) {
-      started = true;
-      window.addEventListener('hashchange', render);
-    }
-    render();
-  });
+  window.addEventListener('hashchange', render);
+  render();
 }
-
 start();
-if ('serviceWorker' in navigator && !db.isLocal) navigator.serviceWorker.register('/sw.js').catch(() => {});
+})();
+
+</script>
+</body>
+</html>
