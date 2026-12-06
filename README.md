@@ -26,6 +26,15 @@ Settings → Email (SMTP). For Gmail: host `smtp.gmail.com`, port `587`, SSL off
 ### Mobile
 Open the site on the phone (it must be served over HTTPS for "Add to Home screen" / install to work), then choose *Install app* / *Add to Home screen*.
 
+## Deploy online (use from any phone, anywhere)
+Recommended: **Render**, paid Starter instance + 1 GB disk (about $7.25/month).
+1. Create an account at render.com and connect this GitHub repo.
+2. New → Blueprint → pick this repo. It reads `render.yaml` (web service + disk at `/var/data`).
+3. Open the `https://….onrender.com` link, create the admin login, then fill Settings → Email (SMTP).
+4. On each phone open that link and choose *Add to Home screen* / *Install app*.
+
+Why paid: free hosting plans on Render block SMTP email and have no persistent disk. Railway's Hobby plan also blocks SMTP.
+
 ## Test
 ```bash
 npm test

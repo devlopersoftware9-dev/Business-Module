@@ -1,0 +1,20 @@
+# Render Blueprint: one web service with a persistent disk for the SQLite database.
+# Paid instance is required: Render's free web services block outbound SMTP (emails would not send)
+# and have no persistent disk (data would be lost on restart).
+services:
+  - type: web
+    name: business-module
+    runtime: node
+    plan: starter
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/auth/status
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATA_DIR
+        value: /var/data
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
