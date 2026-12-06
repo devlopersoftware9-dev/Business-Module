@@ -13,7 +13,7 @@ function doGet() {
   return HtmlService.createHtmlOutputFromFile('Index')
     .setTitle(getSettings_().company_name || 'Business Module')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL); // lets the installable phone app (docs/ folder) show it
 }
 
 /** Single entry point for the page: google.script.run.api(action, payloadJson) */

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f4e79">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Business">
+  <title>Business Module</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <style>
+    html, body { margin: 0; height: 100%; background: #f4f6f9; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1c2430; }
+    #frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; padding-top: env(safe-area-inset-top); box-sizing: border-box; background: #f4f6f9; }
+    .box { max-width: 420px; margin: 12vh auto; background: #fff; border: 1px solid #e1e6ec; border-radius: 12px; padding: 22px; }
+    h1 { font-size: 1.3rem; margin: 0 0 8px; }
+    p { color: #6b7684; margin: 0 0 14px; }
+    input { width: 100%; box-sizing: border-box; padding: 11px; border: 1px solid #e1e6ec; border-radius: 8px; font: inherit; margin-bottom: 12px; }
+    button, .btn { display: inline-block; background: #1f4e79; color: #fff; border: 0; border-radius: 8px; padding: 11px 16px; font: inherit; cursor: pointer; text-decoration: none; }
+    .link { background: none; color: #2d6aa3; padding: 0; margin-top: 12px; }
+    #bar { position: fixed; right: 10px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 5; display: none; }
+    #bar button { opacity: .85; padding: 8px 12px; font-size: .8rem; border-radius: 20px; }
+    #install { display: none; margin-top: 12px; background: #1e8e3e; }
+  </style>
+</head>
+<body>
+  <div id="setup" class="box" style="display:none">
+    <h1>Business Module</h1>
+    <p>Paste your system's Web app link once (it ends with <b>/exec</b>). The app remembers it.</p>
+    <input id="url" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+    <button id="save">Open my system</button>
+    <button id="install">Install app on this phone</button>
+  </div>
+  <iframe id="frame" title="Business Module" style="display:none" allow="clipboard-write"></iframe>
+  <div id="bar"><button id="openDirect" title="Open directly in browser">↗ Open</button></div>
+  <script>
+    const KEY = 'bm_exec_url';
+    const $ = (id) => document.getElementById(id);
+    const valid = (u) => /^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[\w-]+\/(exec|dev)(\?.*)?$/.test(u || '');
+    // A link can also be given once as ?u=<exec url> (e.g. from a shared setup link).
+    const fromQuery = new URLSearchParams(location.search).get('u');
+    if (valid(fromQuery)) { localStorage.setItem(KEY, fromQuery); history.replaceState(null, '', location.pathname); }
+
+    function show() {
+      const u = localStorage.getItem(KEY);
+      if (!valid(u)) { $('setup').style.display = 'block'; return; }
+      $('setup').style.display = 'none';
+      const f = $('frame');
+      f.src = u;
+      f.style.display = 'block';
+      $('bar').style.display = 'block';
+      $('openDirect').onclick = () => (location.href = u);
+    }
+    $('save').onclick = () => {
+      const u = $('url').value.trim();
+      if (!valid(u)) return alert('This is not a Web app link. It should start with https://script.google.com/macros/s/ and end with /exec');
+      localStorage.setItem(KEY, u);
+      show();
+    };
+    // long-press on the ↗ button: change the saved link
+    let t;
+    $('openDirect').addEventListener('touchstart', () => (t = setTimeout(() => { if (confirm('Change the saved system link?')) { localStorage.removeItem(KEY); location.reload(); } }, 1200)));
+    $('openDirect').addEventListener('touchend', () => clearTimeout(t));
+
+    let deferred;
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; $('install').style.display = 'inline-block'; });
+    $('install').onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; $('install').style.display = 'none'; };
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+    show();
+  </script>
+</body>
+</html>

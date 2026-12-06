@@ -23,6 +23,11 @@ Vendor billing, receivables, payments and ledger. **Database = a Google Sheet, e
 
 After changing code later: **Deploy → Manage deployments → ✏ → Version: New version → Deploy** (the link stays the same).
 
+## Phone app (installable)
+`docs/` is a tiny installable app (PWA) that opens your Web app full screen with its own icon.
+Host it free with GitHub Pages: repo **Settings → Pages → Branch: main, folder: /docs → Save** (needs a public repo on the free GitHub plan).
+Open `https://devlopersoftware9-dev.github.io/Business-Module/?u=<your Web app link>` once on the phone, then *Install app* / *Add to Home screen*. The link is remembered on that phone.
+
 ## Limits (free Google account)
 Gmail sends about 500 emails a day; Google Sheets holds 10 million cells. Plenty for a small business.
 

@@ -85,7 +85,7 @@ function createContext({ tz = 'Asia/Karachi', me = 'owner@gmail.test' } = {}) {
       newBlob: (data, type, name) => blob(Buffer.from(data, 'utf8'), type, name),
     },
     LockService: { getScriptLock: () => ({ waitLock: () => {}, releaseLock: () => {} }) },
-    HtmlService: { createHtmlOutputFromFile: () => { const o = { setTitle: () => o, addMetaTag: () => o, setXFrameOptionsMode: () => o }; return o; }, XFrameOptionsMode: { DEFAULT: 0 } },
+    HtmlService: { createHtmlOutputFromFile: () => { const o = { setTitle: () => o, addMetaTag: () => o, setXFrameOptionsMode: () => o }; return o; }, XFrameOptionsMode: { DEFAULT: 0, ALLOWALL: 1 } },
     UrlFetchApp: { fetch: () => ({ getContent: () => [...Buffer.from('PK\x03\x04 fake xlsx')] }) },
     ScriptApp: { getOAuthToken: () => 'token' },
     DriveApp: { getFileById: () => ({ setTrashed: () => {} }) },
