@@ -1,5 +1,5 @@
 /* Business Module - Firebase edition. Single page app, no build step. Desktop + mobile (PWA). */
-import { GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged, signOut } from './vendor/firebase.js';
+import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from './vendor/firebase.js';
 import * as db from './js/db.js';
 import { money, today, addDays } from './js/logic.js';
 import { billPdf, receiptPdf, ledgerPdf } from './js/pdf.js';
@@ -92,34 +92,48 @@ function shell() {
 }
 
 // ---------- auth screens ----------
-function renderLogin() {
+function renderLogin(mode = 'login') {
+  const signup = mode === 'signup';
   $('#app').innerHTML = `
     <div class="login card">
-      <h1>Business Module</h1>
-      <p class="muted">Sign in with your Google account.</p>
-      <button class="btn primary" id="gBtn" style="width:100%;justify-content:center">Sign in with Google</button>
-      ${emulator ? `<hr><p class="muted">Test mode (emulator): email login</p>
-        <form id="emuForm" class="grid"><input name="email" placeholder="email" value="owner@test.com"><input name="password" type="password" value="secret123"><button class="btn">Test login</button></form>` : ''}
+      <h1>${signup ? 'Create account' : 'Business Module'}</h1>
+      <p class="muted">${signup ? 'The first account created becomes the owner of this system.' : 'Log in with your email and password.'}</p>
+      <form id="authForm" class="grid">
+        <div><label>Email</label><input name="email" type="email" autocomplete="username" required></div>
+        <div><label>Password</label><input name="password" type="password" minlength="6" autocomplete="${signup ? 'new-password' : 'current-password'}" required></div>
+        <button class="btn primary" style="justify-content:center">${signup ? 'Create account' : 'Log in'}</button>
+      </form>
+      <div class="row between" style="margin-top:12px">
+        <a href="#" id="switchMode">${signup ? 'I already have an account' : 'Create account'}</a>
+        ${signup ? '' : '<a href="#" id="forgot">Forgot password?</a>'}
+      </div>
     </div>`;
-  $('#gBtn').onclick = async () => {
+  $('#switchMode').onclick = (e) => {
+    e.preventDefault();
+    renderLogin(signup ? 'login' : 'signup');
+  };
+  $('#forgot') && ($('#forgot').onclick = async (e) => {
+    e.preventDefault();
+    const email = $('#authForm').email.value.trim();
+    if (!email) return toast('Type your email first', true);
     try {
-      const p = new GoogleAuthProvider();
-      p.setCustomParameters({ prompt: 'select_account' });
-      await signInWithPopup(db.auth, p);
-    } catch (e) {
-      toast(e.message, true);
+      await sendPasswordResetEmail(db.auth, email);
+      toast('Password reset email sent');
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
+  $('#authForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const { email, password } = formData(e.target);
+    try {
+      if (signup) await createUserWithEmailAndPassword(db.auth, email.trim(), password);
+      else await signInWithEmailAndPassword(db.auth, email.trim(), password);
+    } catch (err) {
+      const msg = String(err.code || err.message);
+      toast(/invalid-credential|wrong-password|user-not-found/.test(msg) ? 'Wrong email or password' : /email-already-in-use/.test(msg) ? 'This email already has an account. Log in instead.' : err.message, true);
     }
   };
-  if (emulator)
-    $('#emuForm').onsubmit = async (e) => {
-      e.preventDefault();
-      const { email, password } = formData(e.target);
-      try {
-        await signInWithEmailAndPassword(db.auth, email, password);
-      } catch {
-        await createUserWithEmailAndPassword(db.auth, email, password).catch((err) => toast(err.message, true));
-      }
-    };
 }
 
 function renderMessage(title, html) {
@@ -628,7 +642,7 @@ pages.settings = async (v) => {
       <div class="card row"><span class="spacer"></span><button class="btn primary">Save settings</button></div>
     </form>
     <div class="card"><h2>Users who can use this system</h2>
-      <p class="muted">Google email addresses, one per line. They sign in with Google.</p>
+      <p class="muted">Google email addresses, one per line. They create an account with this email on the login page.</p>
       <form id="memForm" class="grid"><textarea name="emails" rows="4">${esc(members.join('\n'))}</textarea><div><button class="btn">Save users</button></div></form>
     </div>
     <div class="card"><h2>Email log</h2>${log.length ? `<div class="table-wrap"><table class="responsive"><thead><tr><th>Time</th><th>Type</th><th>Ref</th><th>To</th><th>Status</th></tr></thead><tbody>${log
@@ -737,7 +751,7 @@ async function start() {
     try {
       const access = await db.ensureAccess(user.email);
       if (access === 'denied')
-        return renderMessage('No access', `<p>${esc(user.email)} is not allowed to use this system. Ask the owner to add this email in Settings → Users.</p><button class="btn" id="logout2">Log out</button>`);
+        return renderMessage('No access', `<p>${esc(user.email)} is not allowed to use this system. Ask the owner to add this email in Settings → Users, then log in again.</p><button class="btn" id="logout2">Log out</button>`);
       if (access === 'claimed') toast('Welcome! You are the owner of this system. Fill in Settings first.');
     } catch (e) {
       return renderMessage('Error', `<p>${esc(e.message)}</p><button class="btn" id="logout2">Log out</button>`);

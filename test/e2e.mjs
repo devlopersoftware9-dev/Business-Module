@@ -33,7 +33,10 @@ async function newPage(opts = { viewport: { width: 1280, height: 850 } }) {
 
 const page = await newPage();
 await page.goto(BASE);
-await page.click('#emuForm button');
+await page.click('#switchMode');
+await page.fill('#authForm input[name=email]', 'owner@test.com');
+await page.fill('#authForm input[name=password]', 'secret123');
+await page.click('#authForm button');
 await page.waitForSelector('#view h1');
 
 // settings
@@ -143,7 +146,9 @@ await page.screenshot({ path: `${SHOTS}/dashboard-desktop.png` });
 // mobile
 const m = await newPage(devices['iPhone 13']);
 await m.goto(BASE);
-await m.click('#emuForm button');
+await m.fill('#authForm input[name=email]', 'owner@test.com');
+await m.fill('#authForm input[name=password]', 'secret123');
+await m.click('#authForm button');
 await m.waitForSelector('#view h1');
 await m.goto(BASE + '/#/receivable');
 await m.waitForTimeout(1500);
@@ -153,8 +158,10 @@ await m.screenshot({ path: `${SHOTS}/receivable-mobile.png` });
 // a second Google account must be denied
 const o = await newPage();
 await o.goto(BASE);
-await o.fill('#emuForm input[name=email]', 'stranger@test.com');
-await o.click('#emuForm button');
+await o.click('#switchMode');
+await o.fill('#authForm input[name=email]', 'stranger@test.com');
+await o.fill('#authForm input[name=password]', 'secret123');
+await o.click('#authForm button');
 await o.waitForSelector('h1:has-text("No access")');
 
 assert.deepEqual(errors, []);
